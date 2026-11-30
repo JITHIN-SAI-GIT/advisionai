@@ -94,7 +94,9 @@ app.use((_req, res) => {
 // Local Server Start (only when not running in serverless environment)
 // ---------------------------------------------------------------------------
 
-if (process.env.NODE_ENV !== 'production' || !process.env.VERCEL) {
+const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+if (!isServerless && process.env.NODE_ENV !== 'test') {
   connectToDatabase()
     .then(() => {
       app.listen(PORT, () => {
