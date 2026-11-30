@@ -1,0 +1,15 @@
+{
+  "name": "advision-ai-root",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:frontend": "npm run dev --prefix frontend",
+    "dev:backend": "npm run dev --prefix backend",
+    "dev:ml": "cd ml-service && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload",
+    "dev:all": "concurrently -n \"frontend,backend,ml\" -c \"cyan,magenta,yellow\" \"npm run dev:frontend\" \"npm run dev:backend\" \"npm run dev:ml\"",
+    "install:all": "npm install --prefix frontend && npm install --prefix backend && cd ml-service && pip install -r requirements.txt"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.1"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "trained_at": "2026-09-19T05:48:07.888068+00:00",
+  "model_version": "sklearn-gbm-v1.0",
+  "data_source": "synthetic-seed",
+  "platforms": {
+    "instagram": {
+      "R2_ctr": -0.0832,
+      "MAE_ctr": 0.4829,
+      "R2_engagement": -0.0527,
+      "MAE_engagement": 7.3576,
+      "R2_conversion": -0.0547,
+      "MAE_conversion": 0.9774,
+      "n_training_samples": 1200
+    },
+    "tiktok": {
+      "R2_ctr": -0.0458,
+      "MAE_ctr": 0.5361,
+      "R2_engagement": -0.062,
+      "MAE_engagement": 6.6646,
+      "R2_conversion": -0.0607,
+      "MAE_conversion": 0.7894,
+      "n_training_samples": 1200
+    },
+    "youtube": {
+      "R2_ctr": -0.0781,
+      "MAE_ctr": 0.4154,
+      "R2_engagement": -0.061,
+      "MAE_engagement": 6.3442,
+      "R2_conversion": -0.0936,
+      "MAE_conversion": 1.1171,
+      "n_training_samples": 1200
+    },
+    "facebook": {
+      "R2_ctr": -0.0446,
+      "MAE_ctr": 0.3985,
+      "R2_engagement": -0.0535,
+      "MAE_engagement": 6.7219,
+      "R2_conversion": -0.0289,
+      "MAE_conversion": 1.0562,
+      "n_training_samples": 1200
+    }
+  }
+}
