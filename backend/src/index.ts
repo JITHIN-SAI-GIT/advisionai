@@ -44,8 +44,12 @@ app.use(
 );
 
 // ---------------------------------------------------------------------------
-// Health check & Root routes (no DB needed)
+// Health check, Root routes & Favicon (no DB needed)
 // ---------------------------------------------------------------------------
+
+app.get('/favicon.ico', (_req, res) => {
+  res.status(204).end();
+});
 
 app.get('/', (_req, res) => {
   res.json({ message: 'AdVision AI Backend API', status: 'online' });
