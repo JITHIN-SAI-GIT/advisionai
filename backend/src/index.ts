@@ -43,10 +43,26 @@ app.use(
   }),
 );
 
+// ---------------------------------------------------------------------------
+// Health check & Root routes (no DB needed)
+// ---------------------------------------------------------------------------
+
+app.get('/', (_req, res) => {
+  res.json({ message: 'AdVision AI Backend API', status: 'online' });
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+app.get('/health', (_req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
 // Serverless DB connection middleware: ensure DB is connected before processing DB routes
 app.use(async (req, res, next) => {
-  // Skip DB connection for basic health check
-  if (req.path === '/api/health' || req.path === '/health') {
+  // Skip DB connection for basic static/root requests
+  if (req.path === '/' || req.path === '/api/health' || req.path === '/health' || req.path === '/favicon.ico') {
     return next();
   }
   try {
@@ -68,11 +84,6 @@ app.use(express.urlencoded({ extended: true }));
 app.use('/api/auth', authRoutes);
 app.use('/api/analyze', analyzeRoutes);
 app.use('/api/chat', chatRoutes);
-
-// Health check
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
-});
 
 // 404 handler
 app.use((_req, res) => {

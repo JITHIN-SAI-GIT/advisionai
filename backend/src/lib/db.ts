@@ -27,6 +27,11 @@ function sanitizeMongoUri(uri: string): string {
 }
 
 export async function connectToDatabase(): Promise<typeof mongoose> {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) {
+    throw new Error('MONGODB_URI environment variable is not defined');
+  }
+
   if (cached!.conn && mongoose.connection.readyState === 1) {
     return cached!.conn;
   }
@@ -35,12 +40,12 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
     const opts: mongoose.ConnectOptions = {
       bufferCommands: false,
       maxPoolSize: 10,
-      serverSelectionTimeoutMS: 10000,
+      serverSelectionTimeoutMS: 5000,
     };
 
-    cached!.promise = mongoose.connect(MONGODB_URI, opts).then((m) => {
+    cached!.promise = mongoose.connect(uri, opts).then((m) => {
       console.log(`✅ MongoDB connected successfully to [${m.connection.name}] at ${m.connection.host}`);
-      console.log(`📡 Target URI: ${sanitizeMongoUri(MONGODB_URI)}`);
+      console.log(`📡 Target URI: ${sanitizeMongoUri(uri)}`);
       return m;
     });
   }
