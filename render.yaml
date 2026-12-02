@@ -22,6 +22,7 @@ services:
   - type: web
     name: advision-backend
     runtime: node
+    plan: free
     rootDir: backend
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
@@ -50,6 +51,7 @@ services:
   - type: web
     name: advision-ml-service
     runtime: python
+    plan: free
     rootDir: ml-service
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
