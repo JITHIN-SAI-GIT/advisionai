@@ -123,6 +123,11 @@ def _extract_representative_image(file_bytes: bytes, is_video: bool) -> Optional
             if not ret or frame is None:
                 continue
 
+            h, w = frame.shape[:2]
+            if max(h, w) > 360:
+                scale = 360 / float(max(h, w))
+                frame = cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             score = float(gray.std())  # Variance/contrast as quality metric
             if score > best_score:

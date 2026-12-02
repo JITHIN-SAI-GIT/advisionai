@@ -130,7 +130,7 @@ async function processJob(job: InstanceType<typeof CompareJob>): Promise<void> {
       try {
         const r = await axios.post(`${mlUrl}/predict`, fd, {
           headers: fd.getHeaders(),
-          timeout: 120000,
+          timeout: 300000,
           maxContentLength: Infinity,
           maxBodyLength: Infinity,
         });

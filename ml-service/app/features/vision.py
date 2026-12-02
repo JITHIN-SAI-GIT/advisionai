@@ -156,9 +156,9 @@ def _extract_video_features(file_bytes: bytes) -> dict[str, Any]:
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         duration_seconds = total_frames / fps if total_frames > 0 else 0.0
 
-        # Sample at most 12 representative frames evenly across the video
-        # (ensuring at least 1 frame per second for short videos, capped for Render Free RAM/CPU)
-        MAX_SAMPLED_FRAMES = 12
+        # Sample at most 6 representative frames evenly across the video
+        # (fast on Render Free 0.1 CPU / 512MB RAM while covering hook, middle, and end)
+        MAX_SAMPLED_FRAMES = 6
         frame_metrics: list[dict] = []
         prev_gray = None
         frame_diffs: list[float] = []
@@ -181,7 +181,7 @@ def _extract_video_features(file_bytes: bytes) -> dict[str, Any]:
                 if not ret or frame is None:
                     continue
 
-                frame = _resize_frame(frame, max_dim=480)
+                frame = _resize_frame(frame, max_dim=360)
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
                 if prev_gray is not None and gray.shape == prev_gray.shape:
@@ -205,7 +205,7 @@ def _extract_video_features(file_bytes: bytes) -> dict[str, Any]:
                 if not ret or frame is None:
                     break
                 if frame_idx % sample_interval == 0:
-                    frame = _resize_frame(frame, max_dim=480)
+                    frame = _resize_frame(frame, max_dim=360)
                     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                     if prev_gray is not None and gray.shape == prev_gray.shape:
                         diff = float(cv2.absdiff(gray, prev_gray).mean())
