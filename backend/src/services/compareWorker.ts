@@ -81,6 +81,7 @@ export async function recoverCompareJobs(): Promise<void> {
 async function runWorkerLoop(): Promise<void> {
   if (isWorkerRunning) return;
   isWorkerRunning = true;
+  console.log('[compareWorker] Worker started.');
   try {
     while (true) {
       const job = await CompareJob.findOneAndUpdate(

@@ -443,7 +443,9 @@ export async function compareAds(req: Request, res: Response): Promise<void> {
       return;
     }
 
+    const reqStart = Date.now();
     const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+    console.log(`[compareAds] Upload started: ${files.length} files, ${totalBytes} bytes`);
     console.log(`[compareAds] Async job upload received: ${files.length} files, ${totalBytes} bytes, types=${files.map(f => f.mimetype).join(',')}`);
 
     const platformsStr: string = req.body.platforms || 'instagram';
@@ -453,7 +455,9 @@ export async function compareAds(req: Request, res: Response): Promise<void> {
     const variants = [];
     for (let idx = 0; idx < files.length; idx++) {
       const f = files[idx];
+      const gfsStart = Date.now();
       const gridFsId = await uploadFileToGridFS(f.path, f.originalname, f.mimetype);
+      console.log(`[compareAds] GridFS upload completed for ${f.originalname} in ${Date.now() - gfsStart}ms`);
       variants.push({
         originalname: f.originalname,
         mimetype: f.mimetype,
@@ -473,7 +477,9 @@ export async function compareAds(req: Request, res: Response): Promise<void> {
       variants,
     });
 
+    console.log(`[compareAds] Job ${job._id} created in ${Date.now() - reqStart}ms`);
     triggerCompareWorker();
+    console.log(`[compareAds] HTTP 202 returned for job ${job._id} (total ${Date.now() - reqStart}ms)`);
 
     res.status(202).json({
       jobId: job._id,
