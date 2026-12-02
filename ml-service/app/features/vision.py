@@ -127,6 +127,17 @@ def _extract_image_features(file_bytes: bytes) -> dict[str, Any]:
     }
 
 
+def _resize_frame(frame: np.ndarray, max_dim: int = 480) -> np.ndarray:
+    """Downscale large frames (e.g. 4K) to fit within max_dim to save RAM/CPU."""
+    h, w = frame.shape[:2]
+    if max(h, w) <= max_dim:
+        return frame
+    scale = max_dim / float(max(h, w))
+    new_w = max(1, int(w * scale))
+    new_h = max(1, int(h * scale))
+    return cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+
 def _extract_video_features(file_bytes: bytes) -> dict[str, Any]:
     import tempfile, os
 
@@ -143,42 +154,71 @@ def _extract_video_features(file_bytes: bytes) -> dict[str, Any]:
 
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        duration_seconds = total_frames / fps
+        duration_seconds = total_frames / fps if total_frames > 0 else 0.0
 
-        # Sample at most 1 frame per second (or every 2 sec for long videos)
-        sample_interval = max(1, int(fps))
+        # Sample at most 12 representative frames evenly across the video
+        # (ensuring at least 1 frame per second for short videos, capped for Render Free RAM/CPU)
+        MAX_SAMPLED_FRAMES = 12
         frame_metrics: list[dict] = []
         prev_gray = None
         frame_diffs: list[float] = []
         scene_changes = 0
         SCENE_CHANGE_THRESHOLD = 30.0  # mean absolute diff threshold
-
-        frame_idx = 0
         hook_frames: list[dict] = []  # first 3 seconds
 
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
+        if total_frames > 0:
+            num_samples = min(MAX_SAMPLED_FRAMES, max(1, int(duration_seconds) + 1), total_frames)
+            if num_samples == 1:
+                sample_indices = [0]
+            else:
+                sample_indices = sorted(
+                    {int(i * (total_frames - 1) / (num_samples - 1)) for i in range(num_samples)}
+                )
 
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            for f_idx in sample_indices:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
+                ret, frame = cap.read()
+                if not ret or frame is None:
+                    continue
 
-            # Scene change detection
-            if prev_gray is not None:
-                diff = float(cv2.absdiff(gray, prev_gray).mean())
-                frame_diffs.append(diff)
-                if diff > SCENE_CHANGE_THRESHOLD:
-                    scene_changes += 1
+                frame = _resize_frame(frame, max_dim=480)
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-            # Sample frame metrics
-            if frame_idx % sample_interval == 0:
+                if prev_gray is not None and gray.shape == prev_gray.shape:
+                    diff = float(cv2.absdiff(gray, prev_gray).mean())
+                    frame_diffs.append(diff)
+                    if diff > SCENE_CHANGE_THRESHOLD:
+                        scene_changes += 1
+
                 m = _analyse_frame(gray, frame)
                 frame_metrics.append(m)
-                if frame_idx < int(fps * 3):
+                if f_idx < int(fps * 3):
                     hook_frames.append(m)
 
-            prev_gray = gray
-            frame_idx += 1
+                prev_gray = gray
+        else:
+            # Fallback if container metadata lacks frame count
+            sample_interval = max(1, int(fps))
+            frame_idx = 0
+            while len(frame_metrics) < MAX_SAMPLED_FRAMES:
+                ret, frame = cap.read()
+                if not ret or frame is None:
+                    break
+                if frame_idx % sample_interval == 0:
+                    frame = _resize_frame(frame, max_dim=480)
+                    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                    if prev_gray is not None and gray.shape == prev_gray.shape:
+                        diff = float(cv2.absdiff(gray, prev_gray).mean())
+                        frame_diffs.append(diff)
+                        if diff > SCENE_CHANGE_THRESHOLD:
+                            scene_changes += 1
+                    m = _analyse_frame(gray, frame)
+                    frame_metrics.append(m)
+                    if frame_idx < int(fps * 3):
+                        hook_frames.append(m)
+                    prev_gray = gray
+                frame_idx += 1
+            duration_seconds = frame_idx / fps
 
         cap.release()
 

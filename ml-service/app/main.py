@@ -78,18 +78,34 @@ async def predict(
     target_platforms = [p.strip().lower() for p in platforms.split(",")] if platforms else ["instagram"]
     logger.info("[%s] target_platforms=%s", request_id, target_platforms)
 
-    # Read file bytes — raise immediately if missing
+    # Validate MIME type
+    content_type = (file.content_type or "").lower()
+    allowed_types = {"video/mp4", "video/quicktime", "image/jpeg", "image/png", "image/jpg"}
+    if content_type and content_type not in allowed_types:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{content_type}'. Accepted formats: MP4, MOV, JPG, PNG.",
+        )
+
+    # Read file bytes — raise immediately if missing or oversized
+    MAX_FILE_BYTES = 100 * 1024 * 1024  # 100 MB
     file_bytes = await file.read()
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(file_bytes) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds the 100 MB size limit.")
 
-    is_video = (file.content_type or "").startswith("video/")
+    is_video = content_type.startswith("video/")
 
     # ------------------------------------------------------------------
     # 1. Feature Extraction — raises on failure, no silent fallback
     # ------------------------------------------------------------------
     logger.info("[%s] extracting vision features (is_video=%s, size=%d bytes)", request_id, is_video, len(file_bytes))
-    v_features = extract_vision_features(file_bytes, is_video)
+    try:
+        v_features = extract_vision_features(file_bytes, is_video)
+    except ValueError as exc:
+        logger.warning("[%s] invalid media file: %s", request_id, exc)
+        raise HTTPException(status_code=400, detail=str(exc))
 
     # Log the raw feature summary so "why did two ads get the same result?" is debuggable
     diag = v_features.pop("_diag", {})
