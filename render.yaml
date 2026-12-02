@@ -40,7 +40,7 @@ services:
         fromService:
           type: web
           name: advision-ml-service
-          property: url
+          envVarKey: RENDER_EXTERNAL_URL
       - key: FRONTEND_URL
         sync: false # Set to your deployed Render frontend URL (e.g. https://advision-frontend.onrender.com)
 
