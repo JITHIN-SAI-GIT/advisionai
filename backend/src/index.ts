@@ -19,7 +19,7 @@ const allowedOrigins: (string | RegExp)[] = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   /^http:\/\/localhost:\d+$/,
-  /\.vercel\.app$/, // Allow Vercel preview and production deployments
+  /\.onrender\.com$/, // Allow Render static site deployments
 ];
 
 if (process.env.FRONTEND_URL) {
@@ -95,16 +95,14 @@ app.use((_req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Local Server Start (only when not running in serverless environment)
+// Server Start
 // ---------------------------------------------------------------------------
 
-const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME);
-
-if (!isServerless && process.env.NODE_ENV !== 'test') {
+if (process.env.NODE_ENV !== 'test') {
   connectToDatabase()
     .then(() => {
-      app.listen(PORT, () => {
-        console.log(`🚀  AdVision AI server running on http://localhost:${PORT}`);
+      app.listen(Number(PORT), '0.0.0.0', () => {
+        console.log(`🚀  AdVision AI server running on http://0.0.0.0:${PORT}`);
         if (!process.env.LLM_API_KEY || process.env.LLM_API_KEY === 'your_anthropic_api_key_here') {
           console.warn('⚠️   WARNING: LLM_API_KEY is not set — /suggest endpoints will fail.');
         }

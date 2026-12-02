@@ -1,0 +1,58 @@
+services:
+  # ---------------------------------------------------------------------------
+  # 1. Frontend — React + Vite Static Site
+  # ---------------------------------------------------------------------------
+  - type: web
+    name: advision-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        sync: false # Set to your deployed Render backend URL (e.g. https://advision-backend.onrender.com)
+
+  # ---------------------------------------------------------------------------
+  # 2. Backend — Node.js + Express + TypeScript Web Service
+  # ---------------------------------------------------------------------------
+  - type: web
+    name: advision-backend
+    runtime: node
+    rootDir: backend
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false # MongoDB Atlas connection string
+      - key: JWT_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false # Google Gemini API key
+      - key: LLM_API_KEY
+        sync: false # Optional Anthropic API key
+      - key: ML_SERVICE_URL
+        fromService:
+          type: web
+          name: advision-ml-service
+          property: url
+      - key: FRONTEND_URL
+        sync: false # Set to your deployed Render frontend URL (e.g. https://advision-frontend.onrender.com)
+
+  # ---------------------------------------------------------------------------
+  # 3. ML Service — Python + FastAPI + Uvicorn Web Service
+  # ---------------------------------------------------------------------------
+  - type: web
+    name: advision-ml-service
+    runtime: python
+    rootDir: ml-service
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false # Google Gemini API key (used for multimodal vision analysis)
