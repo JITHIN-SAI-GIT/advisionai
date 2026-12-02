@@ -4,8 +4,10 @@ import {
   analyzeAd,
   compareAds,
   compareDownloadReport,
+  getCompareStatus,
   getHistory,
   upload,
+  compareUpload,
   submitFeedback,
   downloadReport,
   generateSuggestion,
@@ -20,8 +22,9 @@ router.post('/:id/feedback', requireAuth, submitFeedback);
 router.get('/:id/report', requireAuth, downloadReport);
 router.post('/:id/suggest', requireAuth, generateSuggestion);
 
-// A/B Compare flow
-router.post('/compare', requireAuth, upload.array('files', 3), compareAds);
+// A/B Compare flow (async job-based)
+router.post('/compare', requireAuth, compareUpload.array('files', 3), compareAds);
+router.get('/compare/status/:jobId', requireAuth, getCompareStatus);
 router.get('/compare/:groupId/report', requireAuth, compareDownloadReport);
 
 export default router;

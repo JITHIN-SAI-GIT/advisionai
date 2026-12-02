@@ -276,14 +276,44 @@ export function AnalyzePage() {
       const formData = new FormData();
       validFiles.forEach(f => formData.append('files', f.raw));
       formData.append('platforms', selectedPlatforms.join(','));
-      const data = await apiFetch<CompareResult>('/api/analyze/compare', { method: 'POST', body: formData });
-      const minDelay = 5600;
-      timeoutsRef.current.push(
-        setTimeout(() => {
-          setCompareResult(data);
-          setPhase('results');
-        }, minDelay),
+      const job = await apiFetch<{ jobId: string; status: string; totalFiles: number; completedFiles: number }>(
+        '/api/analyze/compare',
+        { method: 'POST', body: formData },
       );
+
+      // Poll job status every 2.5s until completed or failed
+      let data: CompareResult | null = null;
+      while (!data) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const statusRes = await apiFetch<{
+          jobId: string;
+          status: 'queued' | 'processing' | 'completed' | 'failed';
+          totalFiles: number;
+          completedFiles: number;
+          result: CompareResult | null;
+          error: string | null;
+        }>(`/api/analyze/compare/status/${job.jobId}`);
+
+        if (statusRes.totalFiles > 0) {
+          const progressIdx = Math.min(
+            ANALYSIS_STEPS.length - 1,
+            Math.floor((statusRes.completedFiles / statusRes.totalFiles) * (ANALYSIS_STEPS.length - 1)) + 1,
+          );
+          setStepIndex(progressIdx);
+        }
+
+        if (statusRes.status === 'completed' && statusRes.result) {
+          data = statusRes.result;
+          break;
+        }
+        if (statusRes.status === 'failed') {
+          throw new Error(statusRes.error || 'Compare analysis failed. Please try again.');
+        }
+      }
+
+      clearAllTimeouts();
+      setCompareResult(data);
+      setPhase('results');
     } catch (err) {
       clearAllTimeouts();
       setAnalyzeError(err instanceof Error ? err.message : 'Compare analysis failed. Please try again.');

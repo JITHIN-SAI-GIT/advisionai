@@ -5,6 +5,10 @@ import FormData from 'form-data';
 import { Analysis } from '../models/Analysis';
 import puppeteer from 'puppeteer';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import os from 'os';
+import fs from 'fs';
+import { CompareJob } from '../models/CompareJob';
+import { uploadFileToGridFS, triggerCompareWorker } from '../services/compareWorker';
 
 // ---------------------------------------------------------------------------
 // Multer — in-memory storage, 100MB limit, video/image only
@@ -19,6 +23,20 @@ export const upload = multer({
     } else {
       cb(new Error('Only MP4, MOV, JPG, and PNG files are accepted'));
     }
+  },
+});
+
+// Disk storage for multi-file comparison uploads (avoids buffering 70MB+ in RAM)
+export const compareUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, os.tmpdir()),
+    filename: (_req, file, cb) => cb(null, `advision-${Date.now()}-${Math.random().toString(36).slice(2)}-${file.originalname}`),
+  }),
+  limits: { fileSize: 100 * 1024 * 1024 }, // 100 MB per file
+  fileFilter(_req, file, cb) {
+    const allowed = ['video/mp4', 'video/quicktime', 'image/jpeg', 'image/png', 'image/jpg'];
+    if (allowed.includes(file.mimetype)) cb(null, true);
+    else cb(new Error('Only MP4, MOV, JPG, and PNG files are accepted'));
   },
 });
 
@@ -417,146 +435,80 @@ function compositeScore(scores: { ctrScore: number; engagementScore: number; con
 // POST /api/analyze/compare  (protected, multipart/form-data, field: files[])
 // ---------------------------------------------------------------------------
 export async function compareAds(req: Request, res: Response): Promise<void> {
+  const files = req.files as Express.Multer.File[];
   try {
-    const files = req.files as Express.Multer.File[];
     if (!files || files.length < 2 || files.length > 3) {
+      for (const f of files || []) { if (f.path) fs.unlink(f.path, () => {}); }
       res.status(400).json({ message: 'Please upload 2 or 3 ad variants.' });
       return;
     }
 
+    const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+    console.log(`[compareAds] Async job upload received: ${files.length} files, ${totalBytes} bytes, types=${files.map(f => f.mimetype).join(',')}`);
+
     const platformsStr: string = req.body.platforms || 'instagram';
     const platforms: string[] = platformsStr.split(',').map((p: string) => p.trim());
-    const mlUrl = process.env.ML_SERVICE_URL || 'http://localhost:8000';
     const variantLabels = ['A', 'B', 'C'];
 
-    // ── Run ML predictions in parallel ──────────────────────────────────────
-    const mlResults: any[] = [];
-    for (const file of files) {
-      const fd = new FormData();
-      fd.append('file', file.buffer, { filename: file.originalname, contentType: file.mimetype });
-      fd.append('platforms', platformsStr);
-      if (req.body.caption) {
-        fd.append('caption', req.body.caption);
-      }
-      try {
-        const r = await axios.post(`${mlUrl}/predict`, fd, {
-          headers: fd.getHeaders(),
-          timeout: 120000,
-          maxContentLength: Infinity,
-          maxBodyLength: Infinity,
-        });
-        mlResults.push(r.data);
-      } catch (e: any) {
-        const status = e?.response?.status;
-        const detail = e?.response?.data?.detail || e?.response?.data?.message;
-        console.error(`[compareAds] ML Service error for ${file.originalname}:`, status || e.code || e.message, detail || "");
-        if (status && status >= 400 && status < 500 && detail) {
-          res.status(status).json({ message: `${file.originalname}: ${detail}` });
-          return;
-        }
-        if (e?.code === 'ECONNABORTED' || e?.message?.includes('timeout')) {
-          res.status(504).json({ message: `ML Service timed out while processing ${file.originalname}.` });
-          return;
-        }
-        res.status(502).json({ message: detail || `ML Service error for ${file.originalname}: ${e.message}` });
-        return;
-      }
-    }
-
-    const winner: Record<string, string> = {};
-    for (const platform of platforms) {
-      let bestLabel = variantLabels[0];
-      let bestScore = -Infinity;
-      mlResults.forEach((r, idx) => {
-        const s = r.platform_scores?.[platform];
-        if (!s) return;
-        const cs = compositeScore(s);
-        if (cs > bestScore) { bestScore = cs; bestLabel = variantLabels[idx]; }
+    const variants = [];
+    for (let idx = 0; idx < files.length; idx++) {
+      const f = files[idx];
+      const gridFsId = await uploadFileToGridFS(f.path, f.originalname, f.mimetype);
+      variants.push({
+        originalname: f.originalname,
+        mimetype: f.mimetype,
+        size: f.size,
+        gridFsId,
+        variantLabel: variantLabels[idx],
       });
-      winner[platform] = bestLabel;
     }
 
-    // ── Compute top-3 decisive metric differences ───────────────────────────
-    // Compare each variant's evaluation_metrics numerically against the first platform's winner
-    const primaryPlatform = platforms[0];
-    const winnerIdx = variantLabels.indexOf(winner[primaryPlatform] ?? 'A');
-    const winnerMetrics: Record<string, any> = mlResults[winnerIdx]?.evaluation_metrics ?? {};
+    const job = await CompareJob.create({
+      userId: req.userId,
+      status: 'queued',
+      platforms,
+      caption: req.body.caption || undefined,
+      totalFiles: files.length,
+      completedFiles: 0,
+      variants,
+    });
 
-    const deltas: { label: string; delta: number; text: string }[] = [];
-    for (const [key, metric] of Object.entries(winnerMetrics) as [string, any][]) {
-      const winnerVal = parseFloat(metric.value);
-      if (isNaN(winnerVal)) continue;
-      // Find the worst non-winner variant for this metric
-      for (let idx = 0; idx < mlResults.length; idx++) {
-        if (idx === winnerIdx) continue;
-        const otherLabel = variantLabels[idx];
-        const otherVal = parseFloat(mlResults[idx]?.evaluation_metrics?.[key]?.value ?? '');
-        if (isNaN(otherVal) || otherVal === 0) continue;
-        const pctDelta = ((winnerVal - otherVal) / Math.abs(otherVal)) * 100;
-        if (Math.abs(pctDelta) < 1) continue;
-        deltas.push({
-          label: metric.label ?? key,
-          delta: Math.abs(pctDelta),
-          text: `${metric.label ?? key}: Variant ${winner[primaryPlatform]} scores ${Math.abs(pctDelta).toFixed(0)}% ${pctDelta > 0 ? 'higher' : 'lower'} than Variant ${otherLabel} (+${Math.abs(pctDelta).toFixed(0)}% predicted ${pctDelta > 0 ? 'improvement' : 'gap'})`,
-        });
-      }
-    }
-    deltas.sort((a, b) => b.delta - a.delta);
-    const decisiveDifferences = deltas.slice(0, 3).map((d) => d.text);
+    triggerCompareWorker();
 
-    // ── Build per-platform verdicts locally (no Gemini call = quota-safe) ───
-    const verdict: Record<string, string> = {};
-    for (const platform of platforms) {
-      const wLabel = winner[platform];
-      const wIdx = variantLabels.indexOf(wLabel);
-      const ws = mlResults[wIdx]?.platform_scores?.[platform];
-      if (!ws) continue;
-      const losers = variantLabels.slice(0, files.length).filter((l) => l !== wLabel);
-      const engDiffs = losers.map((l) => {
-        const li = variantLabels.indexOf(l);
-        const ls = mlResults[li]?.platform_scores?.[platform];
-        if (!ls) return null;
-        const pct = ((ws.engagementScore - ls.engagementScore) / Math.max(ls.engagementScore, 1)) * 100;
-        return `${Math.abs(pct).toFixed(0)}% ${pct > 0 ? 'higher' : 'lower'} engagement than Variant ${l}`;
-      }).filter(Boolean).join(', ');
-      const topReason = deltas[0]?.label ?? 'creative quality';
-      verdict[platform] = `On ${platform.charAt(0).toUpperCase() + platform.slice(1)}, Variant ${wLabel} is predicted to outperform (${engDiffs}), primarily due to ${topReason}.`;
-    }
-
-    // ── Save each variant as an individual Analysis doc ──────────────────────
-    const groupId = new (require('mongoose').Types.ObjectId)().toHexString();
-    const savedVariants = await Promise.all(
-      mlResults.map((r, idx) =>
-        Analysis.create({
-          userId: req.userId,
-          fileName: files[idx].originalname,
-          fileType: files[idx].mimetype,
-          platforms,
-          platform_scores: r.platform_scores,
-          confidence: r.confidence,
-          hashtags: r.suggested_hashtags ?? [],
-          whatsWorking: r.explanations?.positive ?? [],
-          whatsWrong: r.explanations?.negative ?? [],
-          evaluation_metrics: r.evaluation_metrics ?? {},
-          compliance_flags: r.compliance_flags ?? [],
-          model_version: r.model_version ?? 'unknown',
-          ml_request_id: r.request_id ?? null,
-          variantGroupId: groupId,
-          variantLabel: variantLabels[idx],
-          isCompareVariant: true,
-        }),
-      ),
-    );
-
-    res.status(201).json({
-      groupId,
-      variants: savedVariants,
-      winner,
-      decisiveDifferences,
-      verdict,
+    res.status(202).json({
+      jobId: job._id,
+      status: job.status,
+      totalFiles: job.totalFiles,
+      completedFiles: job.completedFiles,
     });
   } catch (err: any) {
+    for (const f of files || []) { if (f.path) fs.unlink(f.path, () => {}); }
     console.error('[compareAds]', err);
+    res.status(500).json({ message: err?.message || 'Internal server error' });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/analyze/compare/status/:jobId  (protected)
+// ---------------------------------------------------------------------------
+export async function getCompareStatus(req: Request, res: Response): Promise<void> {
+  try {
+    const { jobId } = req.params;
+    const job = await CompareJob.findOne({ _id: jobId, userId: req.userId }).lean();
+    if (!job) {
+      res.status(404).json({ message: 'Comparison job not found' });
+      return;
+    }
+    res.json({
+      jobId: job._id,
+      status: job.status,
+      totalFiles: job.totalFiles,
+      completedFiles: job.completedFiles,
+      result: job.status === 'completed' ? job.result : null,
+      error: job.status === 'failed' ? job.error : null,
+    });
+  } catch (err: any) {
+    console.error('[getCompareStatus]', err);
     res.status(500).json({ message: err?.message || 'Internal server error' });
   }
 }

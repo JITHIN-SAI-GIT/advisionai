@@ -5,6 +5,7 @@ import authRoutes from './routes/auth';
 import analyzeRoutes from './routes/analyze';
 import chatRoutes from './routes/chat';
 import { connectToDatabase } from './lib/db';
+import { recoverCompareJobs } from './services/compareWorker';
 
 dotenv.config();
 
@@ -101,6 +102,7 @@ app.use((_req, res) => {
 if (process.env.NODE_ENV !== 'test') {
   connectToDatabase()
     .then(() => {
+      void recoverCompareJobs();
       app.listen(Number(PORT), '0.0.0.0', () => {
         console.log(`🚀  AdVision AI server running on http://0.0.0.0:${PORT}`);
         if (!process.env.LLM_API_KEY || process.env.LLM_API_KEY === 'your_anthropic_api_key_here') {
