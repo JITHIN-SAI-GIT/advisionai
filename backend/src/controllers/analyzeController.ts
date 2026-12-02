@@ -430,24 +430,39 @@ export async function compareAds(req: Request, res: Response): Promise<void> {
     const variantLabels = ['A', 'B', 'C'];
 
     // ── Run ML predictions in parallel ──────────────────────────────────────
-    const mlResults = await Promise.all(
-      files.map(async (file) => {
-        const fd = new FormData();
-        fd.append('file', file.buffer, { filename: file.originalname, contentType: file.mimetype });
-        fd.append('platforms', platformsStr);
-        if (req.body.caption) {
-          fd.append('caption', req.body.caption);
+    const mlResults: any[] = [];
+    for (const file of files) {
+      const fd = new FormData();
+      fd.append('file', file.buffer, { filename: file.originalname, contentType: file.mimetype });
+      fd.append('platforms', platformsStr);
+      if (req.body.caption) {
+        fd.append('caption', req.body.caption);
+      }
+      try {
+        const r = await axios.post(`${mlUrl}/predict`, fd, {
+          headers: fd.getHeaders(),
+          timeout: 120000,
+          maxContentLength: Infinity,
+          maxBodyLength: Infinity,
+        });
+        mlResults.push(r.data);
+      } catch (e: any) {
+        const status = e?.response?.status;
+        const detail = e?.response?.data?.detail || e?.response?.data?.message;
+        console.error(`[compareAds] ML Service error for ${file.originalname}:`, status || e.code || e.message, detail || "");
+        if (status && status >= 400 && status < 500 && detail) {
+          res.status(status).json({ message: `${file.originalname}: ${detail}` });
+          return;
         }
-        try {
-          const r = await axios.post(`${mlUrl}/predict`, fd, { headers: fd.getHeaders() });
-          return r.data;
-        } catch (e: any) {
-          throw new Error(`ML Service error for ${file.originalname}: ${e.message}`);
+        if (e?.code === 'ECONNABORTED' || e?.message?.includes('timeout')) {
+          res.status(504).json({ message: `ML Service timed out while processing ${file.originalname}.` });
+          return;
         }
-      }),
-    );
+        res.status(502).json({ message: detail || `ML Service error for ${file.originalname}: ${e.message}` });
+        return;
+      }
+    }
 
-    // ── Determine winner per platform via weighted composite score ──────────
     const winner: Record<string, string> = {};
     for (const platform of platforms) {
       let bestLabel = variantLabels[0];
